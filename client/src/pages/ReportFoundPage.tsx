@@ -4,9 +4,10 @@ import { Camera, Sparkles, Upload } from 'lucide-react';
 import type { ItemCategory } from '@trace/shared';
 import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
+import { prepareImageForUpload } from '../utils/imageUpload';
 
 export const ReportFoundPage: React.FC = () => {
-  const { user, switchDemoPersona } = useApp();
+  const { user, demoModeEnabled, switchDemoPersona } = useApp();
   const navigate = useNavigate();
 
   const [category, setCategory] = useState<ItemCategory>('bag');
@@ -79,7 +80,10 @@ export const ReportFoundPage: React.FC = () => {
       form.append('distinctiveMarks', distinctiveMarks);
       form.append('unexposedVisualDetails', unexposedDetails);
       form.append('useDemoSamplePhoto', String(useDemoSamplePhoto));
-      if (photo) form.append('photo', photo);
+      if (photo) {
+        const prepared = await prepareImageForUpload(photo);
+        form.append('photo', prepared);
+      }
 
       const res = await api.createFoundReport(form);
       navigate(`/investigations/${res.investigation.id}`);
@@ -99,26 +103,34 @@ export const ReportFoundPage: React.FC = () => {
             Submitting triggers the Investigation Orchestrator: Visual Intelligence → Detective Matching → Claimant Notification.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadDemoFoundScenario()}
-          className="command-btn-secondary border-cyan-500/40 text-cyan-300 hover:bg-cyan-950/30"
-        >
-          <Sparkles className="h-4 w-4" />
-          Load Demo Found Blue Laptop Bag
-        </button>
+        {demoModeEnabled && (
+          <button
+            type="button"
+            onClick={() => void loadDemoFoundScenario()}
+            className="command-btn-secondary border-cyan-500/40 text-cyan-300 hover:bg-cyan-950/30"
+          >
+            <Sparkles className="h-4 w-4" />
+            Load Demo Found Blue Laptop Bag
+          </button>
+        )}
       </div>
 
       {!user && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-950/20 p-4 text-sm text-amber-200">
-          <span>Sign in or enter Demo Mode as Finder (Marcus Vance) to submit a found report.</span>
-          <button
-            type="button"
-            onClick={() => void switchDemoPersona('user_demo_marcus')}
-            className="command-btn-primary text-xs"
-          >
-            Switch to Marcus Vance
-          </button>
+          <span>
+            {demoModeEnabled
+              ? 'Sign in or enter Demo Mode as Finder (Marcus Vance) to submit a found report.'
+              : 'Please sign in to submit a found report.'}
+          </span>
+          {demoModeEnabled && (
+            <button
+              type="button"
+              onClick={() => void switchDemoPersona('user_demo_marcus')}
+              className="command-btn-primary text-xs"
+            >
+              Switch to Marcus Vance
+            </button>
+          )}
         </div>
       )}
 

@@ -92,6 +92,30 @@ export const InvestigationCentrePage: React.FC = () => {
     };
   }, [id]);
 
+  // Adaptive polling safety net while investigation is still queued/running (serverless resilience)
+  useEffect(() => {
+    if (!id || !selectedInv) return;
+    if (selectedInv.status !== 'queued' && selectedInv.status !== 'running') return;
+
+    let active = true;
+    const timer = setInterval(() => {
+      void api
+        .getInvestigation(id)
+        .then((res) => {
+          if (!active) return;
+          setSelectedInv(res.investigation);
+          setExecutions(res.executions);
+          setMatches(res.matches);
+        })
+        .catch(() => undefined);
+    }, 2000);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [id, selectedInv?.status]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">

@@ -1,7 +1,24 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import sharp from 'sharp';
+import { z } from 'zod';
 import type { ItemCategory, VisualMetadata } from '@trace/shared';
 import type { AppConfig } from '../config/env.js';
+
+const geminiVisualSchema = z.object({
+  category: z.string(),
+  subtype: z.string(),
+  primaryColor: z.string(),
+  secondaryColors: z.array(z.string()),
+  brand: z.string().nullable().optional(),
+  shape: z.string(),
+  material: z.string(),
+  visibleDamage: z.array(z.string()),
+  stickersOrMarkings: z.array(z.string()),
+  distinctiveFeatures: z.array(z.string()),
+  confidence: z.string(),
+  visualEvidence: z.array(z.string()),
+  uncertaintyNotes: z.array(z.string()),
+});
 
 export interface VisualAnalysisInput {
   imageBuffer?: Buffer;
@@ -215,7 +232,13 @@ export async function runVisualIntelligenceAgent(
     throw new Error('Gemini returned empty response during visual analysis.');
   }
 
-  const parsed = JSON.parse(rawText) as Omit<VisualMetadata, 'analysisMode' | 'analyzedAt'>;
+  const parsedResult = geminiVisualSchema.safeParse(JSON.parse(rawText));
+  if (!parsedResult.success) {
+    throw new Error(
+      `Gemini returned invalid visual metadata JSON schema: ${parsedResult.error.issues[0]?.message ?? 'invalid structure'}`,
+    );
+  }
+  const parsed = parsedResult.data;
   const normalizedCategory = VALID_CATEGORIES.has(parsed.category as ItemCategory)
     ? (parsed.category as ItemCategory)
     : input.reportContext.category;

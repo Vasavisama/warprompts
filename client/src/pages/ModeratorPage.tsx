@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { CheckCircle2, Scale, Sliders, XCircle } from 'lucide-react';
 import {
   DIMENSION_LABELS,
@@ -12,7 +13,7 @@ import { api } from '../services/api';
 import { StatusBadge } from '../components/StatusBadge';
 
 export const ModeratorPage: React.FC = () => {
-  const { user, switchDemoPersona } = useApp();
+  const { user, demoModeEnabled, switchDemoPersona } = useApp();
   const [pendingReviews, setPendingReviews] = useState<VerificationSessionPublic[]>([]);
   const [weights, setWeights] = useState<MatchingWeights | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
@@ -72,15 +73,23 @@ export const ModeratorPage: React.FC = () => {
         <Scale className="mx-auto h-8 w-8 text-amber-400" />
         <h1 className="text-lg font-semibold text-white">Moderator Privileges Required</h1>
         <p className="text-sm text-slate-400">
-          Switch to the Moderator Demo Persona (Agent Reed) to review ambiguous verifications, adjust matching weights, and inspect audit logs.
+          {demoModeEnabled
+            ? 'Switch to the Moderator Demo Persona (Agent Reed) to review ambiguous verifications, adjust matching weights, and inspect audit logs.'
+            : 'Sign in with a Moderator or Administrator account to review ambiguous verifications, adjust matching weights, and inspect audit logs.'}
         </p>
-        <button
-          type="button"
-          onClick={() => void switchDemoPersona('user_demo_mod')}
-          className="command-btn-primary text-xs"
-        >
-          Switch to Agent Reed (Moderator)
-        </button>
+        {demoModeEnabled ? (
+          <button
+            type="button"
+            onClick={() => void switchDemoPersona('user_demo_mod')}
+            className="command-btn-primary text-xs"
+          >
+            Switch to Agent Reed (Moderator)
+          </button>
+        ) : (
+          <Link to="/auth" className="command-btn-primary inline-flex text-xs">
+            Sign In as Moderator
+          </Link>
+        )}
       </div>
     );
   }

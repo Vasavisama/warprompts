@@ -436,9 +436,11 @@ export function createApiRouter(deps: {
         });
 
         const asyncMode =
-          req.query.async === 'true' ||
-          req.body?.asyncInvestigation === true ||
-          req.body?.asyncInvestigation === 'true';
+          process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
+            ? false
+            : req.query.async === 'true' ||
+              req.body?.asyncInvestigation === true ||
+              req.body?.asyncInvestigation === 'true';
         const investigation = await orchestrator.startLostItemInvestigation(report.id, {
           async: asyncMode,
         });
@@ -561,9 +563,11 @@ export function createApiRouter(deps: {
         });
 
         const asyncMode =
-          req.query.async === 'true' ||
-          req.body?.asyncInvestigation === true ||
-          req.body?.asyncInvestigation === 'true';
+          process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
+            ? false
+            : req.query.async === 'true' ||
+              req.body?.asyncInvestigation === true ||
+              req.body?.asyncInvestigation === 'true';
         const investigation = await orchestrator.startFoundItemInvestigation(report.id, {
           async: asyncMode,
         });
@@ -642,8 +646,12 @@ export function createApiRouter(deps: {
   });
 
   router.get('/investigations/:id/stream', async (req: Request, res: Response) => {
-    const investigation = await repo.getInvestigationById(paramId(req));
+    const invId = paramId(req);
+    const investigation = await repo.getInvestigationById(invId);
     if (!investigation) return res.status(404).json({ error: 'Investigation not found.' });
+
+    const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+    const isActiveStatus = (s?: string) => s === 'queued' || s === 'running';
 
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
@@ -652,32 +660,77 @@ export function createApiRouter(deps: {
     res.flushHeaders?.();
 
     let closed = false;
-    const sendSnapshot = async () => {
-      if (closed || res.writableEnded) return;
-      const [inv, executions, matches] = await Promise.all([
-        repo.getInvestigationById(paramId(req)),
-        repo.listAgentExecutions(paramId(req)),
-        repo.listMatchesByInvestigation(paramId(req)),
-      ]);
-      if (closed || res.writableEnded) return;
-      res.write(`data: ${JSON.stringify({ investigation: inv, executions, matches })}\n\n`);
+    let lastSerialized = '';
+    const cleanupTimers = (keepalive?: NodeJS.Timeout, dbPoll?: NodeJS.Timeout) => {
+      if (keepalive) clearInterval(keepalive);
+      if (dbPoll) clearInterval(dbPoll);
     };
 
-    await sendSnapshot();
-    const channel = `investigation:${paramId(req)}`;
+    const sendSnapshot = async (): Promise<string | undefined> => {
+      if (closed || res.writableEnded) return undefined;
+      const [inv, executions, matches] = await Promise.all([
+        repo.getInvestigationById(invId),
+        repo.listAgentExecutions(invId),
+        repo.listMatchesByInvestigation(invId),
+      ]);
+      if (closed || res.writableEnded) return undefined;
+      const serialized = JSON.stringify({ investigation: inv, executions, matches });
+      if (serialized !== lastSerialized) {
+        lastSerialized = serialized;
+        res.write(`data: ${serialized}\n\n`);
+      }
+      return inv?.status;
+    };
+
+    const initialStatus = await sendSnapshot();
+    if (isServerless && !isActiveStatus(initialStatus)) {
+      res.end();
+      return;
+    }
+
+    const channel = `investigation:${invId}`;
+    let keepalive: NodeJS.Timeout | undefined;
+    let dbPoll: NodeJS.Timeout | undefined;
+
+    const closeStream = () => {
+      closed = true;
+      cleanupTimers(keepalive, dbPoll);
+      orchestrator.events.off(channel, listener);
+      if (!res.writableEnded) res.end();
+    };
+
     const listener = () => {
-      void sendSnapshot();
+      void sendSnapshot().then((status) => {
+        if (isServerless && !isActiveStatus(status)) {
+          closeStream();
+        }
+      });
     };
     orchestrator.events.on(channel, listener);
-    const keepalive = setInterval(() => {
+
+    keepalive = setInterval(() => {
       if (!closed && !res.writableEnded) {
         res.write(': keepalive\n\n');
       }
     }, 25_000);
 
+    // Cross-instance DB poll fallback for serverless / multi-instance deployments while pipeline is active
+    dbPoll = setInterval(() => {
+      void sendSnapshot().then((status) => {
+        if (status && !isActiveStatus(status)) {
+          if (isServerless) {
+            closeStream();
+          } else if (dbPoll) {
+            clearInterval(dbPoll);
+            dbPoll = undefined;
+          }
+        }
+      });
+    }, 1500);
+
     req.on('close', () => {
       closed = true;
-      clearInterval(keepalive);
+      cleanupTimers(keepalive, dbPoll);
       orchestrator.events.off(channel, listener);
     });
   });

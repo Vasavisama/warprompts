@@ -35,7 +35,8 @@ npm run build
 npm test
 ```
 
-## Google Cloud Run Deployment
+## Deployment
 
-- **Recommended (Supabase PostgreSQL + Supabase Storage + Gemini):** See [docs/CLOUD_RUN_DEPLOYMENT.md](docs/CLOUD_RUN_DEPLOYMENT.md) and `.env.example`.
+- **Vercel Fullstack (Frontend + Serverless Express API, Supabase + Gemini):** See [docs/VERCEL_DEPLOYMENT.md](docs/VERCEL_DEPLOYMENT.md) and `vercel.json`.
+- **Google Cloud Run Single Container (Supabase PostgreSQL + Supabase Storage + Gemini):** See [docs/CLOUD_RUN_DEPLOYMENT.md](docs/CLOUD_RUN_DEPLOYMENT.md) and `.env.example`.
 - **Google Cloud Firestore + Cloud Storage alternative:** See [docs/GCP_SETUP.md](docs/GCP_SETUP.md).

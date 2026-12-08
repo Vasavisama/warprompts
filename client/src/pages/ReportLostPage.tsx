@@ -4,6 +4,7 @@ import { Lock, Plus, ShieldAlert, Trash2, Upload } from 'lucide-react';
 import type { ItemCategory } from '@trace/shared';
 import { useApp } from '../context/AppContext';
 import { api } from '../services/api';
+import { prepareImageForUpload } from '../utils/imageUpload';
 
 const CATEGORIES: Array<{ value: ItemCategory; label: string }> = [
   { value: 'bag', label: 'Bag / Backpack / Laptop Case' },
@@ -17,7 +18,7 @@ const CATEGORIES: Array<{ value: ItemCategory; label: string }> = [
 ];
 
 export const ReportLostPage: React.FC = () => {
-  const { user, switchDemoPersona } = useApp();
+  const { user, demoModeEnabled, switchDemoPersona } = useApp();
   const navigate = useNavigate();
 
   const [category, setCategory] = useState<ItemCategory>('bag');
@@ -69,7 +70,10 @@ export const ReportLostPage: React.FC = () => {
       form.append('publicDescription', publicDescription);
       form.append('distinctivePublicSummary', distinctivePublicSummary);
       form.append('privateVerificationTraits', JSON.stringify(cleanedTraits));
-      if (photo) form.append('photo', photo);
+      if (photo) {
+        const prepared = await prepareImageForUpload(photo);
+        form.append('photo', prepared);
+      }
 
       const res = await api.createLostReport(form);
       navigate(`/investigations/${res.investigation.id}`);
@@ -91,14 +95,20 @@ export const ReportLostPage: React.FC = () => {
 
       {!user && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-950/20 p-4 text-sm text-amber-200">
-          <span>Sign in or enter Demo Mode as Claimant (Maya Lin) to submit a lost report.</span>
-          <button
-            type="button"
-            onClick={() => void switchDemoPersona('user_demo_maya')}
-            className="command-btn-primary text-xs"
-          >
-            Switch to Maya Lin
-          </button>
+          <span>
+            {demoModeEnabled
+              ? 'Sign in or enter Demo Mode as Claimant (Maya Lin) to submit a lost report.'
+              : 'Please sign in to submit a lost report.'}
+          </span>
+          {demoModeEnabled && (
+            <button
+              type="button"
+              onClick={() => void switchDemoPersona('user_demo_maya')}
+              className="command-btn-primary text-xs"
+            >
+              Switch to Maya Lin
+            </button>
+          )}
         </div>
       )}
 

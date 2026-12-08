@@ -13,12 +13,18 @@ import {
 import { useApp } from '../context/AppContext';
 
 export const LandingPage: React.FC = () => {
-  const { switchDemoPersona, systemStatus } = useApp();
+  const { switchDemoPersona, demoModeEnabled, systemStatus } = useApp();
   const navigate = useNavigate();
+  const [demoError, setDemoError] = React.useState<string | null>(null);
 
   const handleEnterDemo = async (personaId: string, destination: string) => {
-    await switchDemoPersona(personaId);
-    navigate(destination);
+    setDemoError(null);
+    try {
+      await switchDemoPersona(personaId);
+      navigate(destination);
+    } catch (err) {
+      setDemoError(err instanceof Error ? err.message : 'Unable to switch demo persona.');
+    }
   };
 
   return (
@@ -66,24 +72,43 @@ export const LandingPage: React.FC = () => {
           </p>
 
           <div className="flex flex-wrap gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => void handleEnterDemo('user_demo_marcus', '/report/found')}
-              className="command-btn-primary"
-            >
-              Launch Demo as Finder (Marcus) <ArrowRight className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleEnterDemo('user_demo_maya', '/dashboard')}
-              className="command-btn-secondary"
-            >
-              Enter Demo as Claimant (Maya)
-            </button>
+            {demoModeEnabled ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleEnterDemo('user_demo_marcus', '/report/found')}
+                  className="command-btn-primary"
+                >
+                  Launch Demo as Finder (Marcus) <ArrowRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleEnterDemo('user_demo_maya', '/dashboard')}
+                  className="command-btn-secondary"
+                >
+                  Enter Demo as Claimant (Maya)
+                </button>
+              </>
+            ) : (
+              <>
+                <Link to="/report/found" className="command-btn-primary">
+                  Report Found Item <ArrowRight className="h-4 w-4" />
+                </Link>
+                <Link to="/report/lost" className="command-btn-secondary">
+                  Report Lost Item
+                </Link>
+              </>
+            )}
             <Link to="/investigations" className="command-btn-secondary">
               View AI Investigation Centre
             </Link>
           </div>
+
+          {demoError && (
+            <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-950/30 p-3 text-xs text-rose-200">
+              {demoError}
+            </div>
+          )}
         </div>
 
         <section className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-4" aria-label="Multi-Agent Pipeline">

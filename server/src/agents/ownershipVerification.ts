@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { GoogleGenAI, Type } from '@google/genai';
+import { z } from 'zod';
 import type {
   FoundReportRecord,
   LostReportRecord,
@@ -11,6 +12,25 @@ import type {
   VerificationSessionRecord,
 } from '@trace/shared';
 import type { AppConfig } from '../config/env.js';
+
+const geminiQuestionsSchema = z.object({
+  questions: z.array(
+    z.object({
+      prompt: z.string(),
+      traitCategory: z.string(),
+    }),
+  ),
+});
+
+const geminiEvaluationSchema = z.object({
+  perQuestionResults: z.array(
+    z.object({
+      questionId: z.string(),
+      status: z.string(),
+      note: z.string(),
+    }),
+  ),
+});
 
 const STOP_WORDS = new Set([
   'the',
@@ -180,10 +200,9 @@ export async function generateVerificationChallenge(params: {
       });
 
       if (resp.text) {
-        const parsed = JSON.parse(resp.text) as {
-          questions: Array<{ prompt: string; traitCategory: string }>;
-        };
-        if (Array.isArray(parsed.questions) && parsed.questions.length === questions.length) {
+        const parsedRes = geminiQuestionsSchema.safeParse(JSON.parse(resp.text));
+        const parsed = parsedRes.success ? parsedRes.data : null;
+        if (parsed && parsed.questions.length === questions.length) {
           for (let i = 0; i < questions.length; i += 1) {
             const candidatePrompt = parsed.questions[i].prompt;
             const keywords = serverRubric[i].expectedKeywords;
@@ -339,10 +358,9 @@ export async function evaluateVerificationAnswers(params: {
       });
 
       if (resp.text) {
-        const parsed = JSON.parse(resp.text) as {
-          perQuestionResults: Array<{ questionId: string; status: string; note: string }>;
-        };
-        if (parsed.perQuestionResults?.length === session.serverRubric.length) {
+        const parsedRes = geminiEvaluationSchema.safeParse(JSON.parse(resp.text));
+        const parsed = parsedRes.success ? parsedRes.data : null;
+        if (parsed && parsed.perQuestionResults.length === session.serverRubric.length) {
           evaluationMode = 'live_gemini';
           finalResults = parsed.perQuestionResults.map((item, idx) => {
             const rubric = session.serverRubric[idx];
