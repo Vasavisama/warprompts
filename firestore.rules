@@ -1,0 +1,11 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // All Firestore access is mediated by the authenticated TRACE Cloud Run backend
+    // using server-side IAM credentials and strict DTO projection.
+    // Direct client SDK access is explicitly denied to protect private verification traits.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
