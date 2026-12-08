@@ -248,7 +248,7 @@ export const ReportLostPage: React.FC = () => {
             <label htmlFor="lost-photo" className="mb-1.5 block text-xs font-medium text-slate-300">
               Reference Photograph (optional, JPEG/PNG/WebP max 10MB)
             </label>
-            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-700 bg-[#060913] px-4 py-4 text-xs text-slate-400 hover:border-cyan-500/50 hover:text-slate-200">
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-700 bg-[#060913] px-4 py-4 text-xs text-slate-400 focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-400/50 hover:border-cyan-500/50 hover:text-slate-200">
               <Upload className="h-4 w-4 text-cyan-400" />
               <span>{photo ? `${photo.name} (${Math.round(photo.size / 1024)} KB)` : 'Choose reference photo'}</span>
               <input

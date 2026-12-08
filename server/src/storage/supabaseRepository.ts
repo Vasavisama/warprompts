@@ -16,7 +16,31 @@ import {
 } from '@trace/shared';
 import type { DatabaseSnapshot, IRepository } from './repository.js';
 
-type Row = Record<string, any>;
+type Row = Record<string, unknown>;
+
+function str(val: unknown, fallback = ''): string {
+  return typeof val === 'string' ? val : val == null ? fallback : String(val);
+}
+
+function optStr(val: unknown): string | undefined {
+  return typeof val === 'string' ? val : undefined;
+}
+
+function nullableStr(val: unknown): string | null {
+  return typeof val === 'string' ? val : null;
+}
+
+function strArr(val: unknown): string[] {
+  return Array.isArray(val) ? val.map(String) : [];
+}
+
+function isoDate(val: unknown): string {
+  return new Date(str(val)).toISOString();
+}
+
+function optIsoDate(val: unknown): string | null {
+  return val ? new Date(str(val)).toISOString() : null;
+}
 
 function throwOnErr(context: string, error: { message: string; code?: string } | null): void {
   if (error) {
@@ -26,211 +50,213 @@ function throwOnErr(context: string, error: { message: string; code?: string } |
 
 function toUser(row: Row): UserRecord {
   return {
-    id: row.id,
-    email: row.email,
-    displayName: row.display_name,
-    role: row.role,
+    id: str(row.id),
+    email: str(row.email),
+    displayName: str(row.display_name),
+    role: row.role as UserRecord['role'],
     isDemoUser: Boolean(row.is_demo_user),
-    personaLabel: row.persona_label ?? undefined,
-    passwordHash: row.password_hash ?? null,
-    createdAt: new Date(row.created_at).toISOString(),
+    personaLabel: optStr(row.persona_label),
+    passwordHash: nullableStr(row.password_hash),
+    createdAt: isoDate(row.created_at),
   };
 }
 
 function toLostReport(row: Row): LostReportRecord {
   return {
-    id: row.id,
-    reporterId: row.reporter_id,
-    reporterName: row.reporter_name,
-    status: row.status,
-    category: row.category,
-    title: row.title,
-    publicDescription: row.public_description,
-    color: row.color,
-    brand: row.brand,
-    distinctivePublicSummary: row.distinctive_public_summary ?? '',
-    locationName: row.location_name,
-    occurredAt: new Date(row.occurred_at).toISOString(),
-    imageIds: Array.isArray(row.image_ids) ? row.image_ids : [],
-    visualMetadata: row.visual_metadata ?? null,
-    privateVerificationTraits: Array.isArray(row.private_verification_traits)
-      ? row.private_verification_traits
-      : [],
+    id: str(row.id),
+    reporterId: str(row.reporter_id),
+    reporterName: str(row.reporter_name),
+    status: row.status as LostReportRecord['status'],
+    category: row.category as LostReportRecord['category'],
+    title: str(row.title),
+    publicDescription: str(row.public_description),
+    color: str(row.color),
+    brand: str(row.brand),
+    distinctivePublicSummary: str(row.distinctive_public_summary),
+    locationName: str(row.location_name),
+    occurredAt: isoDate(row.occurred_at),
+    imageIds: strArr(row.image_ids),
+    visualMetadata: (row.visual_metadata ?? null) as LostReportRecord['visualMetadata'],
+    privateVerificationTraits: strArr(row.private_verification_traits),
     isDemoSeed: Boolean(row.is_demo_seed),
-    createdAt: new Date(row.created_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString(),
+    createdAt: isoDate(row.created_at),
+    updatedAt: isoDate(row.updated_at),
   };
 }
 
 function toFoundReport(row: Row): FoundReportRecord {
   return {
-    id: row.id,
-    finderId: row.finder_id,
-    finderName: row.finder_name,
-    status: row.status,
-    category: row.category,
-    title: row.title,
-    description: row.description,
-    color: row.color,
-    brand: row.brand,
-    distinctiveMarks: row.distinctive_marks ?? '',
-    locationName: row.location_name,
-    foundAt: new Date(row.found_at).toISOString(),
-    custodyLocation: row.custody_location,
-    imageIds: Array.isArray(row.image_ids) ? row.image_ids : [],
-    visualMetadata: row.visual_metadata ?? null,
-    unexposedVisualDetails: Array.isArray(row.unexposed_visual_details)
-      ? row.unexposed_visual_details
-      : [],
+    id: str(row.id),
+    finderId: str(row.finder_id),
+    finderName: str(row.finder_name),
+    status: row.status as FoundReportRecord['status'],
+    category: row.category as FoundReportRecord['category'],
+    title: str(row.title),
+    description: str(row.description),
+    color: str(row.color),
+    brand: str(row.brand),
+    distinctiveMarks: str(row.distinctive_marks),
+    locationName: str(row.location_name),
+    foundAt: isoDate(row.found_at),
+    custodyLocation: str(row.custody_location),
+    imageIds: strArr(row.image_ids),
+    visualMetadata: (row.visual_metadata ?? null) as FoundReportRecord['visualMetadata'],
+    unexposedVisualDetails: strArr(row.unexposed_visual_details),
     isDemoSeed: Boolean(row.is_demo_seed),
-    createdAt: new Date(row.created_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString(),
+    createdAt: isoDate(row.created_at),
+    updatedAt: isoDate(row.updated_at),
   };
 }
 
 function toItemImage(row: Row): ItemImageRecord {
   return {
-    id: row.id,
-    reportId: row.report_id,
-    reportType: row.report_type,
-    uploaderId: row.uploader_id,
-    storageProvider: row.storage_provider,
-    storageKey: row.storage_key,
-    mimeType: row.mime_type,
+    id: str(row.id),
+    reportId: str(row.report_id),
+    reportType: row.report_type as ItemImageRecord['reportType'],
+    uploaderId: str(row.uploader_id),
+    storageProvider: row.storage_provider as ItemImageRecord['storageProvider'],
+    storageKey: str(row.storage_key),
+    mimeType: str(row.mime_type),
     width: Number(row.width ?? 0),
     height: Number(row.height ?? 0),
     sizeBytes: Number(row.size_bytes ?? 0),
-    sha256: row.sha256,
-    analysisStatus: row.analysis_status,
-    createdAt: new Date(row.created_at).toISOString(),
+    sha256: str(row.sha256),
+    analysisStatus: row.analysis_status as ItemImageRecord['analysisStatus'],
+    createdAt: isoDate(row.created_at),
   };
 }
 
 function toMatch(row: Row): MatchRecord {
   return {
-    id: row.id,
-    lostReportId: row.lost_report_id,
-    foundReportId: row.found_report_id,
-    investigationId: row.investigation_id,
+    id: str(row.id),
+    lostReportId: str(row.lost_report_id),
+    foundReportId: str(row.found_report_id),
+    investigationId: str(row.investigation_id),
     overallScore: Number(row.overall_score),
-    confidenceBand: row.confidence_band,
-    dimensionScores: row.dimension_scores,
-    matchingEvidence: Array.isArray(row.matching_evidence) ? row.matching_evidence : [],
-    conflictingEvidence: Array.isArray(row.conflicting_evidence) ? row.conflicting_evidence : [],
-    missingInformation: Array.isArray(row.missing_information) ? row.missing_information : [],
-    recommendedAction: row.recommended_action,
-    status: row.status,
-    createdAt: new Date(row.created_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString(),
+    confidenceBand: row.confidence_band as MatchRecord['confidenceBand'],
+    dimensionScores: row.dimension_scores as MatchRecord['dimensionScores'],
+    matchingEvidence: Array.isArray(row.matching_evidence)
+      ? (row.matching_evidence as MatchRecord['matchingEvidence'])
+      : [],
+    conflictingEvidence: Array.isArray(row.conflicting_evidence)
+      ? (row.conflicting_evidence as MatchRecord['conflictingEvidence'])
+      : [],
+    missingInformation: strArr(row.missing_information),
+    recommendedAction: row.recommended_action as MatchRecord['recommendedAction'],
+    status: row.status as MatchRecord['status'],
+    createdAt: isoDate(row.created_at),
+    updatedAt: isoDate(row.updated_at),
   };
 }
 
 function toVerificationSession(row: Row): VerificationSessionRecord {
   return {
-    id: row.id,
-    matchId: row.match_id,
-    lostReportId: row.lost_report_id,
-    foundReportId: row.found_report_id,
-    claimantId: row.claimant_id,
-    status: row.status,
-    questions: Array.isArray(row.questions) ? row.questions : [],
-    serverRubric: Array.isArray(row.server_rubric) ? row.server_rubric : [],
-    answers: Array.isArray(row.answers) ? row.answers : [],
-    evaluation: row.evaluation ?? null,
+    id: str(row.id),
+    matchId: str(row.match_id),
+    lostReportId: str(row.lost_report_id),
+    foundReportId: str(row.found_report_id),
+    claimantId: str(row.claimant_id),
+    status: row.status as VerificationSessionRecord['status'],
+    questions: Array.isArray(row.questions)
+      ? (row.questions as VerificationSessionRecord['questions'])
+      : [],
+    serverRubric: Array.isArray(row.server_rubric)
+      ? (row.server_rubric as VerificationSessionRecord['serverRubric'])
+      : [],
+    answers: Array.isArray(row.answers)
+      ? (row.answers as VerificationSessionRecord['answers'])
+      : [],
+    evaluation: (row.evaluation ?? null) as VerificationSessionRecord['evaluation'],
     attemptCount: Number(row.attempt_count ?? 0),
     maxAttempts: Number(row.max_attempts ?? 3),
-    createdAt: new Date(row.created_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString(),
+    createdAt: isoDate(row.created_at),
+    updatedAt: isoDate(row.updated_at),
   };
 }
 
 function toNotification(row: Row): NotificationRecord {
   return {
-    id: row.id,
-    userId: row.user_id,
-    type: row.type,
-    title: row.title,
-    body: row.body,
-    relatedEntityType: row.related_entity_type,
-    relatedEntityId: row.related_entity_id,
-    dedupeKey: row.dedupe_key,
-    readAt: row.read_at ? new Date(row.read_at).toISOString() : null,
-    createdAt: new Date(row.created_at).toISOString(),
+    id: str(row.id),
+    userId: str(row.user_id),
+    type: row.type as NotificationRecord['type'],
+    title: str(row.title),
+    body: str(row.body),
+    relatedEntityType: row.related_entity_type as NotificationRecord['relatedEntityType'],
+    relatedEntityId: str(row.related_entity_id),
+    dedupeKey: str(row.dedupe_key),
+    readAt: optIsoDate(row.read_at),
+    createdAt: isoDate(row.created_at),
   };
 }
 
 function toInvestigation(row: Row): InvestigationRecord {
   return {
-    id: row.id,
-    triggerReportId: row.trigger_report_id,
-    triggerReportType: row.trigger_report_type,
-    status: row.status,
-    currentStage: row.current_stage,
-    aiMode: row.ai_mode,
-    startedAt: new Date(row.started_at).toISOString(),
-    completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
-    summary: row.summary,
-    error: row.error ?? null,
+    id: str(row.id),
+    triggerReportId: str(row.trigger_report_id),
+    triggerReportType: row.trigger_report_type as InvestigationRecord['triggerReportType'],
+    status: row.status as InvestigationRecord['status'],
+    currentStage: str(row.current_stage),
+    aiMode: row.ai_mode as InvestigationRecord['aiMode'],
+    startedAt: isoDate(row.started_at),
+    completedAt: optIsoDate(row.completed_at),
+    summary: str(row.summary),
+    error: nullableStr(row.error),
   };
 }
 
 function toAgentExecution(row: Row): AgentExecutionRecord {
   return {
-    id: row.id,
-    investigationId: row.investigation_id,
-    agentName: row.agent_name,
+    id: str(row.id),
+    investigationId: str(row.investigation_id),
+    agentName: row.agent_name as AgentExecutionRecord['agentName'],
     stepOrder: Number(row.step_order),
-    status: row.status,
+    status: row.status as AgentExecutionRecord['status'],
     attempt: Number(row.attempt),
     maxAttempts: Number(row.max_attempts),
-    startedAt: new Date(row.started_at).toISOString(),
-    completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
+    startedAt: isoDate(row.started_at),
+    completedAt: optIsoDate(row.completed_at),
     durationMs: row.duration_ms !== null && row.duration_ms !== undefined ? Number(row.duration_ms) : null,
-    inputSummary: row.input_summary,
-    outputSummary: row.output_summary,
-    structuredOutput: row.structured_output ?? null,
-    executionMode: row.execution_mode,
-    errorMessage: row.error_message ?? null,
+    inputSummary: str(row.input_summary),
+    outputSummary: str(row.output_summary),
+    structuredOutput: (row.structured_output ?? null) as AgentExecutionRecord['structuredOutput'],
+    executionMode: row.execution_mode as AgentExecutionRecord['executionMode'],
+    errorMessage: nullableStr(row.error_message),
   };
 }
 
 function toRecovery(row: Row): RecoveryRecord {
   return {
-    id: row.id,
-    matchId: row.match_id,
-    verificationSessionId: row.verification_session_id,
-    lostReportId: row.lost_report_id,
-    foundReportId: row.found_report_id,
-    claimantId: row.claimant_id,
-    finderId: row.finder_id,
-    status: row.status,
-    handoverMethod: row.handover_method,
-    handoverLocation: row.handover_location,
-    scheduledFor: row.scheduled_for ? new Date(row.scheduled_for).toISOString() : null,
-    handoverCodeHash: row.handover_code_hash,
-    claimantConfirmedAt: row.claimant_confirmed_at
-      ? new Date(row.claimant_confirmed_at).toISOString()
-      : null,
-    finderConfirmedAt: row.finder_confirmed_at
-      ? new Date(row.finder_confirmed_at).toISOString()
-      : null,
-    recoveredAt: row.recovered_at ? new Date(row.recovered_at).toISOString() : null,
-    notes: row.notes ?? '',
-    createdAt: new Date(row.created_at).toISOString(),
-    updatedAt: new Date(row.updated_at).toISOString(),
+    id: str(row.id),
+    matchId: str(row.match_id),
+    verificationSessionId: str(row.verification_session_id),
+    lostReportId: str(row.lost_report_id),
+    foundReportId: str(row.found_report_id),
+    claimantId: str(row.claimant_id),
+    finderId: str(row.finder_id),
+    status: row.status as RecoveryRecord['status'],
+    handoverMethod: (row.handover_method ?? null) as RecoveryRecord['handoverMethod'],
+    handoverLocation: str(row.handover_location),
+    scheduledFor: optIsoDate(row.scheduled_for),
+    handoverCodeHash: str(row.handover_code_hash),
+    claimantConfirmedAt: optIsoDate(row.claimant_confirmed_at),
+    finderConfirmedAt: optIsoDate(row.finder_confirmed_at),
+    recoveredAt: optIsoDate(row.recovered_at),
+    notes: str(row.notes),
+    createdAt: isoDate(row.created_at),
+    updatedAt: isoDate(row.updated_at),
   };
 }
 
 function toAuditLog(row: Row): AuditLogRecord {
   return {
-    id: row.id,
-    actorId: row.actor_id,
-    actorRole: row.actor_role,
-    action: row.action,
-    resourceType: row.resource_type,
-    resourceId: row.resource_id,
-    metadata: row.metadata ?? {},
-    createdAt: new Date(row.created_at).toISOString(),
+    id: str(row.id),
+    actorId: str(row.actor_id),
+    actorRole: row.actor_role as AuditLogRecord['actorRole'],
+    action: str(row.action),
+    resourceType: str(row.resource_type),
+    resourceId: str(row.resource_id),
+    metadata: (row.metadata ?? {}) as Record<string, unknown>,
+    createdAt: isoDate(row.created_at),
   };
 }
 

@@ -232,8 +232,17 @@ export const EvidenceGraph: React.FC<EvidenceGraphProps> = ({
                         strokeDasharray={EDGE_STYLE[leftEdge.kind].dash}
                         strokeWidth={isEdgeHighlighted(leftEdge) ? 3.5 : 1.8}
                         opacity={isEdgeHighlighted(leftEdge) ? 0.95 : 0.16}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Inspect evidence edge: ${leftEdge.label}`}
                         className="pointer-events-auto cursor-pointer transition-opacity"
                         onClick={() => handleSelectEdge(leftEdge.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleSelectEdge(leftEdge.id);
+                          }
+                        }}
                       />
                     )}
                     {rightEdge && (
@@ -244,8 +253,17 @@ export const EvidenceGraph: React.FC<EvidenceGraphProps> = ({
                         strokeDasharray={EDGE_STYLE[rightEdge.kind].dash}
                         strokeWidth={isEdgeHighlighted(rightEdge) ? 3.5 : 1.8}
                         opacity={isEdgeHighlighted(rightEdge) ? 0.95 : 0.16}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Inspect evidence edge: ${rightEdge.label}`}
                         className="pointer-events-auto cursor-pointer transition-opacity"
                         onClick={() => handleSelectEdge(rightEdge.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleSelectEdge(rightEdge.id);
+                          }
+                        }}
                       />
                     )}
                   </g>
@@ -451,11 +469,11 @@ export const EvidenceGraph: React.FC<EvidenceGraphProps> = ({
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-800 bg-[#0B1120] font-mono text-[11px] uppercase text-slate-400">
               <tr>
-                <th className="px-4 py-3">Signal / Node</th>
-                <th className="px-4 py-3">Classification</th>
-                <th className="px-4 py-3">Score / Weight</th>
-                <th className="px-4 py-3">Traceable Source</th>
-                <th className="px-4 py-3">Evidence Details</th>
+                <th scope="col" className="px-4 py-3">Signal / Node</th>
+                <th scope="col" className="px-4 py-3">Classification</th>
+                <th scope="col" className="px-4 py-3">Score / Weight</th>
+                <th scope="col" className="px-4 py-3">Traceable Source</th>
+                <th scope="col" className="px-4 py-3">Evidence Details</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80">

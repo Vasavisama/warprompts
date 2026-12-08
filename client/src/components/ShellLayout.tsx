@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -35,7 +35,20 @@ export const ShellLayout: React.FC<{ children: React.ReactNode }> = ({ children 
   const [switching, setSwitching] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const closeDrawerRef = useRef<HTMLButtonElement | null>(null);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    closeDrawerRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen]);
 
   const handlePersonaChange = async (personaId: string) => {
     setSwitching(true);
@@ -154,8 +167,18 @@ export const ShellLayout: React.FC<{ children: React.ReactNode }> = ({ children 
 
   return (
     <div className="flex min-h-screen bg-[#060913] text-slate-100">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-cyan-400 focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-slate-950 focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
+
       {/* Desktop Sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-800/90 bg-[#080D1A] lg:flex">
+      <aside
+        aria-label="Primary sidebar"
+        className="hidden w-64 shrink-0 flex-col border-r border-slate-800/90 bg-[#080D1A] lg:flex"
+      >
         <div className="flex h-16 items-center justify-between border-b border-slate-800/90 px-5">
           <Link to="/" className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-cyan-500/15 ring-1 ring-cyan-400/40">
@@ -178,10 +201,17 @@ export const ShellLayout: React.FC<{ children: React.ReactNode }> = ({ children 
             onClick={() => setMobileOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative flex w-72 flex-col border-r border-slate-800 bg-[#080D1A]">
+          <aside
+            id="mobile-nav-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Navigation menu"
+            className="relative flex w-72 flex-col border-r border-slate-800 bg-[#080D1A]"
+          >
             <div className="flex h-16 items-center justify-between border-b border-slate-800 px-5">
               <span className="text-sm font-bold tracking-wider text-white">TRACE</span>
               <button
+                ref={closeDrawerRef}
                 type="button"
                 aria-label="Close navigation menu"
                 onClick={() => setMobileOpen(false)}
@@ -202,6 +232,8 @@ export const ShellLayout: React.FC<{ children: React.ReactNode }> = ({ children 
             <button
               type="button"
               aria-label="Open navigation menu"
+              aria-expanded={mobileOpen}
+              aria-controls="mobile-nav-drawer"
               onClick={() => setMobileOpen(true)}
               className="rounded-lg border border-slate-800 p-2 text-slate-300 hover:bg-slate-800 lg:hidden"
             >
@@ -282,10 +314,15 @@ export const ShellLayout: React.FC<{ children: React.ReactNode }> = ({ children 
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 p-4 lg:p-6">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-7xl flex-1 p-4 focus:outline-none lg:p-6"
+        >
           {banner && (
             <div
               role={banner.type === 'error' ? 'alert' : 'status'}
+              aria-live={banner.type === 'error' ? 'assertive' : 'polite'}
               className={`mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-xs ${
                 banner.type === 'error'
                   ? 'border-rose-500/40 bg-rose-950/30 text-rose-200'

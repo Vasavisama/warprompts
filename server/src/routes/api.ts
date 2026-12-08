@@ -90,6 +90,41 @@ function parseMultipartArrayField(raw: unknown): string[] {
     .filter((s) => s.length > 0);
 }
 
+function getSessionCookieOptions(req: Request, config: AppConfig) {
+  return {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    secure: config.nodeEnv === 'production' && req.secure,
+  };
+}
+
+function setSessionCookie(req: Request, res: Response, token: string, config: AppConfig): void {
+  res.cookie(SESSION_COOKIE_NAME, token, {
+    ...getSessionCookieOptions(req, config),
+    maxAge: 24 * 60 * 60 * 1000,
+  });
+}
+
+function resolveReportAsyncMode(req: Request): boolean {
+  const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  if (isServerless) return false;
+  return (
+    req.query.async === 'true' ||
+    req.body?.asyncInvestigation === true ||
+    req.body?.asyncInvestigation === 'true'
+  );
+}
+
+function sendDomainError(res: Response, err: unknown, fallbackMessage: string) {
+  const msg = err instanceof Error ? err.message : fallbackMessage;
+  const status = msg.startsWith('Unauthorized') ? 403 : 400;
+  return res.status(status).json({ error: msg });
+}
+
+/**
+ * Creates the Express API router exposing TRACE authentication, reports,
+ * investigations, verification, recovery, and moderator endpoints.
+ */
 export function createApiRouter(deps: {
   repo: IRepository;
   blobStore: IBlobStore;
@@ -150,6 +185,27 @@ export function createApiRouter(deps: {
     return { imageId, storageKey };
   }
 
+  async function recordAudit(params: {
+    actor: AuthenticatedRequest['user'];
+    action: string;
+    resourceType: string;
+    resourceId: string;
+    metadata?: Record<string, unknown>;
+    createdAt?: string;
+  }): Promise<void> {
+    if (!params.actor) return;
+    await repo.createAuditLog({
+      id: `aud_${crypto.randomUUID().slice(0, 12)}`,
+      actorId: params.actor.id,
+      actorRole: params.actor.role,
+      action: params.action,
+      resourceType: params.resourceType,
+      resourceId: params.resourceId,
+      metadata: params.metadata ?? {},
+      createdAt: params.createdAt ?? new Date().toISOString(),
+    });
+  }
+
   const router = express.Router();
 
   const strictLimiter = rateLimit({
@@ -205,12 +261,7 @@ export function createApiRouter(deps: {
 
     const safeUser = sanitizeUser(target);
     const token = signSessionToken(safeUser, config);
-    res.cookie(SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: config.nodeEnv === 'production' && req.secure,
-      maxAge: 24 * 60 * 60 * 1000,
-    });
+    setSessionCookie(req, res, token, config);
     return res.json({ user: safeUser, token });
   });
 
@@ -236,12 +287,7 @@ export function createApiRouter(deps: {
     await repo.saveUser(userRec);
     const safeUser = sanitizeUser(userRec);
     const token = signSessionToken(safeUser, config);
-    res.cookie(SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: config.nodeEnv === 'production' && req.secure,
-      maxAge: 24 * 60 * 60 * 1000,
-    });
+    setSessionCookie(req, res, token, config);
     return res.status(201).json({ user: safeUser, token });
   });
 
@@ -260,21 +306,12 @@ export function createApiRouter(deps: {
     }
     const safeUser = sanitizeUser(userRec);
     const token = signSessionToken(safeUser, config);
-    res.cookie(SESSION_COOKIE_NAME, token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: config.nodeEnv === 'production' && req.secure,
-      maxAge: 24 * 60 * 60 * 1000,
-    });
+    setSessionCookie(req, res, token, config);
     return res.json({ user: safeUser, token });
   });
 
   router.post('/auth/logout', (req: Request, res: Response) => {
-    res.clearCookie(SESSION_COOKIE_NAME, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: config.nodeEnv === 'production' && req.secure,
-    });
+    res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions(req, config));
     res.json({ ok: true });
   });
 
@@ -291,15 +328,11 @@ export function createApiRouter(deps: {
         return res.status(403).json({ error: 'Demo reset is disabled in this environment.' });
       }
       await ensureDemoSeeded(repo, blobStore, true);
-      await repo.createAuditLog({
-        id: `aud_${crypto.randomUUID().slice(0, 12)}`,
-        actorId: req.user!.id,
-        actorRole: req.user!.role,
+      await recordAudit({
+        actor: req.user,
         action: 'demo_reset',
         resourceType: 'system',
         resourceId: 'demo',
-        metadata: {},
-        createdAt: new Date().toISOString(),
       });
       res.json({ ok: true, message: 'Demo scenario reset to initial state.' });
     },
@@ -424,10 +457,8 @@ export function createApiRouter(deps: {
         // Report committed cleanly; do not clean up blob if downstream orchestrator logs an error
         uploadedStorageKey = null;
 
-        await repo.createAuditLog({
-          id: `aud_${crypto.randomUUID().slice(0, 12)}`,
-          actorId: req.user!.id,
-          actorRole: req.user!.role,
+        await recordAudit({
+          actor: req.user,
           action: 'lost_report_created',
           resourceType: 'lost_report',
           resourceId: report.id,
@@ -435,14 +466,8 @@ export function createApiRouter(deps: {
           createdAt: now,
         });
 
-        const asyncMode =
-          process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
-            ? false
-            : req.query.async === 'true' ||
-              req.body?.asyncInvestigation === true ||
-              req.body?.asyncInvestigation === 'true';
         const investigation = await orchestrator.startLostItemInvestigation(report.id, {
-          async: asyncMode,
+          async: resolveReportAsyncMode(req),
         });
 
         return res.status(201).json({
@@ -551,10 +576,8 @@ export function createApiRouter(deps: {
         // Report committed cleanly; do not clean up blob if downstream orchestrator logs an error
         uploadedStorageKey = null;
 
-        await repo.createAuditLog({
-          id: `aud_${crypto.randomUUID().slice(0, 12)}`,
-          actorId: req.user!.id,
-          actorRole: req.user!.role,
+        await recordAudit({
+          actor: req.user,
           action: 'found_report_created',
           resourceType: 'found_report',
           resourceId: report.id,
@@ -562,14 +585,8 @@ export function createApiRouter(deps: {
           createdAt: now,
         });
 
-        const asyncMode =
-          process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME
-            ? false
-            : req.query.async === 'true' ||
-              req.body?.asyncInvestigation === true ||
-              req.body?.asyncInvestigation === 'true';
         const investigation = await orchestrator.startFoundItemInvestigation(report.id, {
-          async: asyncMode,
+          async: resolveReportAsyncMode(req),
         });
 
         return res.status(201).json({
@@ -836,9 +853,7 @@ export function createApiRouter(deps: {
           session: sanitizeVerificationSession(session),
         });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to initiate verification.';
-        const status = msg.startsWith('Unauthorized') ? 403 : 400;
-        return res.status(status).json({ error: msg });
+        return sendDomainError(res, err, 'Unable to initiate verification.');
       }
     },
   );
@@ -877,9 +892,7 @@ export function createApiRouter(deps: {
             : null,
         });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Verification submission failed.';
-        const status = msg.startsWith('Unauthorized') ? 403 : 400;
-        return res.status(status).json({ error: msg });
+        return sendDomainError(res, err, 'Verification submission failed.');
       }
     },
   );
@@ -978,8 +991,7 @@ export function createApiRouter(deps: {
           handoverCode,
         });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to issue pickup code.';
-        res.status(msg.startsWith('Unauthorized') ? 403 : 400).json({ error: msg });
+        return sendDomainError(res, err, 'Unable to issue pickup code.');
       }
     },
   );
@@ -1003,8 +1015,7 @@ export function createApiRouter(deps: {
         });
         res.json({ recovery: sanitizeRecovery(updated, req.user!) });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to schedule handover.';
-        res.status(msg.startsWith('Unauthorized') ? 403 : 400).json({ error: msg });
+        return sendDomainError(res, err, 'Unable to schedule handover.');
       }
     },
   );
@@ -1026,8 +1037,7 @@ export function createApiRouter(deps: {
         });
         res.json({ recovery: sanitizeRecovery(updated, req.user!) });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Handover confirmation failed.';
-        res.status(msg.startsWith('Unauthorized') ? 403 : 400).json({ error: msg });
+        return sendDomainError(res, err, 'Handover confirmation failed.');
       }
     },
   );
@@ -1064,15 +1074,12 @@ export function createApiRouter(deps: {
         return res.status(400).json({ error: 'Invalid matching weights.' });
       }
       const updated = await repo.setMatchingWeights(parsed.data);
-      await repo.createAuditLog({
-        id: `aud_${crypto.randomUUID().slice(0, 12)}`,
-        actorId: req.user!.id,
-        actorRole: req.user!.role,
+      await recordAudit({
+        actor: req.user,
         action: 'matching_weights_updated',
         resourceType: 'system_config',
         resourceId: 'matching_weights',
         metadata: updated as unknown as Record<string, unknown>,
-        createdAt: new Date().toISOString(),
       });
       res.json({ weights: updated });
     },

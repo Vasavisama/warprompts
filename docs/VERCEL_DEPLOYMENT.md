@@ -1,27 +1,13 @@
-# TRACE — Vercel Fullstack Deployment Guide (Frontend + Backend)
+# TRACE — Vercel Services Deployment Guide (Frontend + Backend Container)
 
-TRACE deploys as **one unified Vercel project** serving both the Vite/React frontend and the Express serverless API from the same origin:
+TRACE deploys as **one unified Vercel Services container service (`app`)** defined in [vercel.json](../vercel.json) and built from [Dockerfile](../Dockerfile):
 
-- **Static SPA (`client/dist`)**: Served directly from Vercel's global CDN (`outputDirectory: "client/dist"`).
-- **Backend API (`api/index.ts` -> `server/dist/app.js`)**: Express API routes (`/api/*`), protected image proxy (`/api/images/:id`), auth cookies, Gemini Vision, and Supabase PostgreSQL/Storage integration run cleanly via Vercel Functions.
-
----
-
-## 1. Vercel Project Settings
-
-When importing `Vasavisama/warprompts` in Vercel (or deploying with Vercel CLI):
-
-- **Root Directory:** `.` (repository root)
-- **Framework Preset:** `Vite` (or `Other` — overridden by `vercel.json`)
-- **Build Command:** `npm run build`
-- **Output Directory:** `client/dist`
-- **Node.js Version:** `22.x`
-
-These are preconfigured in [vercel.json](../vercel.json).
+- **Service `app` (`root: "."`, `runtime: "container"`, `entrypoint: "Dockerfile"`):** Builds `@trace/shared`, `@trace/server`, and `@trace/client` (`client/dist`), runs `node server/dist/index.js` on Vercel-injected `$PORT` (`8080` default), serves the Vite SPA (`/*`) and Express `/api/*` routes on the same origin.
+- **Public Rewrite:** `/(.*)` routes to `{ "service": "app" }`. No internal `bindings` are required because TRACE has no internal service-to-service HTTP calls.
 
 ---
 
-## 2. Required Vercel Environment Variables (Server-Side)
+## Required Vercel Environment Variables (Server-Side)
 
 Add these in **Vercel Project → Settings → Environment Variables** (never use `VITE_` prefixes):
 
@@ -36,27 +22,13 @@ Add these in **Vercel Project → Settings → Environment Variables** (never us
 | `GEMINI_API_KEY` | Your Google Gemini API key |
 | `GEMINI_MODEL` | `gemini-2.5-flash` |
 | `SESSION_SECRET` | Random secret **at least 32 characters** (`openssl rand -hex 32`) |
-| `ALLOW_DEMO_RESET_IN_PROD` | `false` (prevents public DB wipes) |
-| `DEMO_MODE_ENABLED` | Set `true` **only** if hackathon judges need 1-click Demo Personas; otherwise `false` |
+| `ALLOW_DEMO_RESET_IN_PROD` | `false` |
+| `DEMO_MODE_ENABLED` | Set `true` only if hackathon judges need 1-click Demo Personas; otherwise `false` |
 
 ---
 
-## 3. Serverless Compatibility Built Into TRACE
+## Serverless Safeguards Built Into TRACE
 
-- **No dropped background investigations:** On Vercel (`VERCEL=1`), report submission completes the Gemini visual extraction and 9-dimension matching pipeline before returning HTTP `201`, so serverless functions never freeze mid-investigation.
-- **Resilient progress updates:** `GET /api/investigations/:id/stream` includes a cross-instance DB polling interval and exits cleanly once terminal on serverless; [InvestigationCentrePage.tsx](../client/src/pages/InvestigationCentrePage.tsx) pairs SSE with adaptive polling while active.
-- **Large photo optimization:** [imageUpload.ts](../client/src/utils/imageUpload.ts) downscales >3.5 MB photos in-browser before upload so standard mobile photos stay under Vercel's 4.5 MB request body limit.
-- **Linux `sharp` binaries:** [vercel.json](../vercel.json) includes `node_modules/@img/**`, `server/dist/**`, and `shared/dist/**` in `api/index.ts`.
-
----
-
-## 4. Deploy & Verify
-
-1. Ensure Supabase migrations `001_initial_schema.sql`, `002_fix_replace_all_safeupdate.sql`, and `003_storage_provider_supabase.sql` are applied, and `npm run migrate:supabase -w server` has migrated your data.
-2. Push changes to `main` (Vercel auto-deploys) or run `vercel --prod`.
-3. Verify health at `https://YOUR_VERCEL_DOMAIN/api/health`:
-   - `"status": "ok"`
-   - `"aiMode": "live_gemini"`
-   - `"persistenceMode": "supabase"`
-   - `"storageMode": "supabase"`
-4. Open `https://YOUR_VERCEL_DOMAIN/`, test SPA reload on `/dashboard`, submit a report with a photo, complete ownership verification, and verify recovery handover.
+- **Synchronous completion on `VERCEL=1`:** Report submission completes Gemini visual analysis + 9-dimension matching + notifications before returning HTTP `201`.
+- **Resilient progress updates:** `GET /api/investigations/:id/stream` supports `X-Accel-Buffering: no`, DB polling, and clean terminal close; [InvestigationCentrePage.tsx](../client/src/pages/InvestigationCentrePage.tsx) adds active-status polling.
+- **Large image optimization:** [imageUpload.ts](../client/src/utils/imageUpload.ts) downscales >3.5 MB photos in-browser so uploads stay under Vercel's 4.5 MB request limit.

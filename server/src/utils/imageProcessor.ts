@@ -56,6 +56,10 @@ function detectImageMimeFromMagicBytes(buf: Buffer): 'image/jpeg' | 'image/png' 
   return null;
 }
 
+/**
+ * Validates size, MIME type, and magic-byte signature for an uploaded image,
+ * then re-encodes via sharp to strip EXIF/GPS metadata and constrain dimensions.
+ */
 export async function validateAndProcessImage(
   rawBuffer: Buffer,
   declaredMimeType?: string,

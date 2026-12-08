@@ -7,38 +7,32 @@ import { createApp } from '../src/app.js';
 import { LocalBlobStore } from '../src/storage/blobStore.js';
 import { LocalRepository } from '../src/storage/localRepository.js';
 
-describe('Vercel Fullstack Deployment Readiness', () => {
-  it('validates vercel.json and api/index.ts ESM serverless entrypoint', async () => {
+describe('Vercel Services Container Deployment Readiness', () => {
+  it('validates BOM-free vercel.json services container config and Dockerfile runtime contract', async () => {
     const repoRoot = path.resolve(process.cwd(), '..');
     const vercelBytes = await fs.readFile(path.join(repoRoot, 'vercel.json'));
-    // Ensure strict UTF-8 without BOM so Vercel's parser accepts vercel.json cleanly
     expect(vercelBytes[0] === 0xef && vercelBytes[1] === 0xbb && vercelBytes[2] === 0xbf).toBe(false);
+
     const vercel = JSON.parse(vercelBytes.toString('utf8'));
+    expect(vercel.services).toBeDefined();
+    expect(vercel.services.app).toEqual({
+      root: '.',
+      runtime: 'container',
+      entrypoint: 'Dockerfile',
+    });
+    expect(vercel.rewrites).toEqual([
+      {
+        source: '/(.*)',
+        destination: { service: 'app' },
+      },
+    ]);
 
-    expect(vercel.version).toBe(2);
-    expect(vercel.buildCommand).toBe('npm run build');
-    expect(vercel.outputDirectory).toBe('client/dist');
-    expect(vercel.functions['api/index.ts']).toBeDefined();
-    expect(vercel.functions['api/index.ts'].maxDuration).toBeGreaterThanOrEqual(30);
-    expect(vercel.functions['api/index.ts'].maxDuration).toBeLessThanOrEqual(300);
-    expect(vercel.functions['api/index.ts'].includeFiles).toContain('server/dist');
-    expect(vercel.functions['api/index.ts'].includeFiles).toContain('shared/dist');
-    expect(vercel.functions['api/index.ts'].includeFiles).toContain('@img');
-
-    const dests = (vercel.rewrites as Array<{ source: string; destination: string }>).map(
-      (r) => `${r.source}->${r.destination}`,
-    );
-    expect(dests).toContain('/api->/api/index.ts');
-    expect(dests).toContain('/api/(.*)->/api/index.ts');
-    expect(dests.some((d) => d.endsWith('->/index.html'))).toBe(true);
-
-    const apiPkgRaw = await fs.readFile(path.join(repoRoot, 'api/package.json'), 'utf8');
-    expect(JSON.parse(apiPkgRaw).type).toBe('module');
-
-    const apiEntry = await fs.readFile(path.join(repoRoot, 'api/index.ts'), 'utf8');
-    expect(apiEntry).toContain("import('../server/dist/app.js')");
-    expect(apiEntry).toContain('export default async function handler');
-    expect(apiEntry).not.toContain('.listen(');
+    const dockerfile = await fs.readFile(path.join(repoRoot, 'Dockerfile'), 'utf8');
+    expect(dockerfile).toContain('npm run build');
+    expect(dockerfile).toContain('client/dist');
+    expect(dockerfile).toContain('server/dist');
+    expect(dockerfile).toContain('server/dist/index.js');
+    expect(dockerfile).toContain('/api/health');
   });
 
   it('completes investigations synchronously on VERCEL=1 even when ?async=true is requested and ends terminal SSE streams cleanly', async () => {
@@ -57,11 +51,10 @@ describe('Vercel Fullstack Deployment Readiness', () => {
       const marcus = request.agent(app);
       await marcus.post('/api/auth/demo-switch').send({ personaId: 'user_demo_marcus' }).expect(200);
 
-      // Even with ?async=true, serverless mode finishes investigation before returning 201
       const createRes = await marcus
         .post('/api/reports/found?async=true')
         .field('category', 'bag')
-        .field('title', 'Vercel Serverless Found Bag Test')
+        .field('title', 'Vercel Services Found Bag Test')
         .field('description', 'Navy blue 15 inch Targus laptop bag found in library')
         .field('color', 'navy blue')
         .field('brand', 'Targus')
@@ -85,7 +78,6 @@ describe('Vercel Fullstack Deployment Readiness', () => {
         execs.some((e) => e.agentName === 'DetectiveMatchingAgent' && e.status === 'succeeded'),
       ).toBe(true);
 
-      // SSE stream closes immediately on terminal state in serverless mode instead of timing out
       const sseRes = await request(app)
         .get(`/api/investigations/${createRes.body.investigation.id}/stream`)
         .expect(200);

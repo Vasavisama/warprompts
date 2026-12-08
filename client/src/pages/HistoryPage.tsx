@@ -49,7 +49,7 @@ export const HistoryPage: React.FC = () => {
       )}
 
       {loading ? (
-        <div className="command-card p-8 text-center text-sm text-slate-400">
+        <div role="status" aria-live="polite" className="command-card p-8 text-center text-sm text-slate-400">
           Loading investigation history...
         </div>
       ) : investigations.length === 0 ? (

@@ -8,14 +8,14 @@ COPY shared/package.json ./shared/
 COPY server/package.json ./server/
 COPY client/package.json ./client/
 
-RUN npm ci --workspaces --if-present
+RUN npm ci --include=dev
 
 COPY tsconfig.base.json ./
 COPY shared ./shared
 COPY server ./server
 COPY client ./client
 
-RUN npm run build
+RUN rm -rf shared/dist shared/tsconfig.tsbuildinfo server/dist server/tsconfig.tsbuildinfo client/dist && npm run build
 
 # Prune devDependencies for minimal runtime image
 RUN npm prune --omit=dev

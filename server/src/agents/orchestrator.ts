@@ -51,12 +51,180 @@ export class InvestigationOrchestrator {
     private readonly config: AppConfig,
   ) {}
 
+  /**
+   * Blocks until an in-flight investigation pipeline completes, then returns its latest record.
+   */
   async waitForInvestigation(investigationId: string): Promise<InvestigationRecord | null> {
     const pending = this.activePipelines.get(investigationId);
     if (pending) {
       await pending;
     }
     return this.repo.getInvestigationById(investigationId);
+  }
+
+  private redactSecret(message: string): string {
+    return this.config.geminiApiKey
+      ? message.split(this.config.geminiApiKey).join('[REDACTED]')
+      : message;
+  }
+
+  private async recordAudit(params: {
+    actor: User;
+    action: string;
+    resourceType: string;
+    resourceId: string;
+    metadata?: Record<string, unknown>;
+    createdAt?: string;
+  }): Promise<void> {
+    await this.repo.createAuditLog({
+      id: `aud_${crypto.randomUUID().slice(0, 12)}`,
+      actorId: params.actor.id,
+      actorRole: params.actor.role,
+      action: params.action,
+      resourceType: params.resourceType,
+      resourceId: params.resourceId,
+      metadata: params.metadata ?? {},
+      createdAt: params.createdAt ?? new Date().toISOString(),
+    });
+  }
+
+  private async runVisualStepWithFallback<T>(params: {
+    investigationId: string;
+    aiMode: ExecutionMode;
+    reportId: string;
+    inputSummary: string;
+    loadVisualInput: () => Promise<{
+      imageBuffer?: Buffer;
+      mimeType?: string;
+      cached?: T | null;
+      imageId?: string;
+    }>;
+    reportContext: {
+      category: string;
+      title: string;
+      description: string;
+      color: string;
+      brand: string;
+      distinctiveMarks: string;
+    };
+    isFoundReport: boolean;
+  }) {
+    const {
+      investigationId: invId,
+      aiMode,
+      reportId,
+      inputSummary,
+      loadVisualInput,
+      reportContext,
+      isFoundReport,
+    } = params;
+
+    try {
+      return await this.executeStep({
+        investigationId: invId,
+        agentName: 'VisualIntelligenceAgent',
+        stepOrder: 1,
+        maxAttempts: isFoundReport ? 3 : undefined,
+        inputSummary,
+        executionMode: aiMode,
+        fn: async () => {
+          const loaded = await loadVisualInput();
+          if (loaded.cached) {
+            return {
+              result: loaded.cached as unknown as Awaited<ReturnType<typeof runVisualIntelligenceAgent>>,
+              outputSummary: `Reused cached visual analysis (SHA-256 match).`,
+              structuredOutput: { cacheHit: true, ...(loaded.cached as Record<string, unknown>) },
+              actualMode: (loaded.cached as unknown as { analysisMode?: ExecutionMode }).analysisMode,
+            };
+          }
+
+          const metadata = await runVisualIntelligenceAgent(
+            {
+              imageBuffer: loaded.imageBuffer,
+              mimeType: loaded.mimeType,
+              reportContext: {
+                category: reportContext.category as FoundReportRecord['category'],
+                title: reportContext.title,
+                description: reportContext.description,
+                color: reportContext.color,
+                brand: reportContext.brand,
+                distinctiveMarks: reportContext.distinctiveMarks,
+              },
+            },
+            this.config,
+          );
+
+          if (loaded.imageId) {
+            await this.repo.updateItemImage(loaded.imageId, {
+              analysisStatus: 'completed',
+            });
+          }
+
+          return {
+            result: metadata,
+            outputSummary: isFoundReport
+              ? `Extracted ${metadata.primaryColor} ${metadata.subtype} (${metadata.material}, confidence: ${metadata.confidence}, mode: ${metadata.analysisMode}).`
+              : `Analysed reference photo: ${metadata.primaryColor} ${metadata.subtype} (${metadata.analysisMode}).`,
+            structuredOutput: isFoundReport ? { cacheHit: false, ...metadata } : { ...metadata },
+            actualMode: metadata.analysisMode,
+          };
+        },
+      });
+    } catch (liveErr) {
+      const safeErrMsg = this.redactSecret(
+        liveErr instanceof Error ? liveErr.message : String(liveErr),
+      );
+
+      await this.repo.updateInvestigation(invId, {
+        aiMode: 'demo_fallback',
+        ...(isFoundReport
+          ? { currentStage: 'Visual Intelligence Fallback (Live Gemini Unavailable)' }
+          : {}),
+      });
+      if (isFoundReport) {
+        this.emitUpdate(invId, 'investigation_updated');
+      }
+
+      return this.executeStep({
+        investigationId: invId,
+        agentName: 'VisualIntelligenceAgent',
+        stepOrder: 2,
+        maxAttempts: 1,
+        inputSummary: `Fallback for ${reportId} after live Gemini failure`,
+        executionMode: 'demo_fallback',
+        fn: async () => {
+          const loaded = await loadVisualInput();
+          const metadata = await analyzeWithFallback(
+            {
+              imageBuffer: loaded.imageBuffer,
+              mimeType: loaded.mimeType,
+              reportContext: {
+                category: reportContext.category as FoundReportRecord['category'],
+                title: reportContext.title,
+                description: reportContext.description,
+                color: reportContext.color,
+                brand: reportContext.brand,
+                distinctiveMarks: reportContext.distinctiveMarks,
+              },
+            },
+            `Live Gemini unavailable (${safeErrMsg.slice(0, 180)}): deterministic ${
+              isFoundReport ? 'image-statistics ' : ''
+            }fallback executed.`,
+          );
+          if (loaded.imageId) {
+            await this.repo.updateItemImage(loaded.imageId, {
+              analysisStatus: 'completed',
+            });
+          }
+          return {
+            result: metadata,
+            outputSummary: `Live Gemini unavailable; explicit demo_fallback extracted ${metadata.primaryColor} ${metadata.subtype}.`,
+            structuredOutput: { fallbackFromLiveError: safeErrMsg.slice(0, 240), ...metadata },
+            actualMode: 'demo_fallback',
+          };
+        },
+      });
+    }
   }
 
   private emitUpdate(investigationId: string, type: InvestigationStreamEvent['type']) {
@@ -195,20 +363,20 @@ export class InvestigationOrchestrator {
         });
 
       // Step 1: Agent A - Visual Intelligence Agent (with explicit fallback if live Gemini fails)
-      let visualMeta;
       const foundVisualInput = async () => {
         let imageBuffer: Buffer | undefined;
         let mimeType: string | undefined;
-        let cacheHit = false;
+        let cached: FoundReportRecord['visualMetadata'] = null;
+        let imageId: string | undefined;
 
         if (foundReport.imageIds.length > 0) {
           const imgRec = await this.repo.getItemImageById(foundReport.imageIds[0]);
           if (imgRec) {
-            const cached = await this.repo.findCompletedImageBySha256(imgRec.sha256);
-            if (cached?.visualMetadata && cached.visualMetadata.analysisMode === aiMode) {
-              cacheHit = true;
+            imageId = imgRec.id;
+            const foundCached = await this.repo.findCompletedImageBySha256(imgRec.sha256);
+            if (foundCached?.visualMetadata && foundCached.visualMetadata.analysisMode === aiMode) {
               await this.repo.updateItemImage(imgRec.id, { analysisStatus: 'completed' });
-              return { imageBuffer, mimeType, cached: cached.visualMetadata, cacheHit };
+              return { imageBuffer, mimeType, cached: foundCached.visualMetadata, imageId };
             }
             const obj = await this.blobStore.getObject(imgRec.storageKey);
             if (obj) {
@@ -217,108 +385,25 @@ export class InvestigationOrchestrator {
             }
           }
         }
-        return { imageBuffer, mimeType, cached: null, cacheHit };
+        return { imageBuffer, mimeType, cached, imageId };
       };
 
-      try {
-        visualMeta = await this.executeStep({
-          investigationId: invId,
-          agentName: 'VisualIntelligenceAgent',
-          stepOrder: 1,
-          maxAttempts: 3,
-          inputSummary: `Found report ${foundReport.id} (${foundReport.imageIds.length} image(s))`,
-          executionMode: aiMode,
-          fn: async () => {
-            const loaded = await foundVisualInput();
-            if (loaded.cached) {
-              return {
-                result: loaded.cached,
-                outputSummary: `Reused cached visual analysis (SHA-256 match): ${loaded.cached.primaryColor} ${loaded.cached.subtype} (confidence: ${loaded.cached.confidence}).`,
-                structuredOutput: { cacheHit: true, ...loaded.cached },
-                actualMode: loaded.cached.analysisMode,
-              };
-            }
-
-            const metadata = await runVisualIntelligenceAgent(
-              {
-                imageBuffer: loaded.imageBuffer,
-                mimeType: loaded.mimeType,
-                reportContext: {
-                  category: foundReport.category,
-                  title: foundReport.title,
-                  description: foundReport.description,
-                  color: foundReport.color,
-                  brand: foundReport.brand,
-                  distinctiveMarks: foundReport.distinctiveMarks,
-                },
-              },
-              this.config,
-            );
-
-            if (foundReport.imageIds.length > 0) {
-              await this.repo.updateItemImage(foundReport.imageIds[0], {
-                analysisStatus: 'completed',
-              });
-            }
-
-            return {
-              result: metadata,
-              outputSummary: `Extracted ${metadata.primaryColor} ${metadata.subtype} (${metadata.material}, confidence: ${metadata.confidence}, mode: ${metadata.analysisMode}).`,
-              structuredOutput: { cacheHit: false, ...metadata },
-              actualMode: metadata.analysisMode,
-            };
-          },
-        });
-      } catch (liveErr) {
-        const rawErrMsg = liveErr instanceof Error ? liveErr.message : String(liveErr);
-        const safeErrMsg = this.config.geminiApiKey
-          ? rawErrMsg.split(this.config.geminiApiKey).join('[REDACTED]')
-          : rawErrMsg;
-
-        await this.repo.updateInvestigation(invId, {
-          aiMode: 'demo_fallback',
-          currentStage: 'Visual Intelligence Fallback (Live Gemini Unavailable)',
-        });
-        this.emitUpdate(invId, 'investigation_updated');
-
-        visualMeta = await this.executeStep({
-          investigationId: invId,
-          agentName: 'VisualIntelligenceAgent',
-          stepOrder: 2,
-          maxAttempts: 1,
-          inputSummary: `Fallback for ${foundReport.id} after live Gemini failure`,
-          executionMode: 'demo_fallback',
-          fn: async () => {
-            const loaded = await foundVisualInput();
-            const metadata = await analyzeWithFallback(
-              {
-                imageBuffer: loaded.imageBuffer,
-                mimeType: loaded.mimeType,
-                reportContext: {
-                  category: foundReport.category,
-                  title: foundReport.title,
-                  description: foundReport.description,
-                  color: foundReport.color,
-                  brand: foundReport.brand,
-                  distinctiveMarks: foundReport.distinctiveMarks,
-                },
-              },
-              `Live Gemini unavailable (${safeErrMsg.slice(0, 180)}): deterministic image-statistics fallback executed.`,
-            );
-            if (foundReport.imageIds.length > 0) {
-              await this.repo.updateItemImage(foundReport.imageIds[0], {
-                analysisStatus: 'completed',
-              });
-            }
-            return {
-              result: metadata,
-              outputSummary: `Live Gemini unavailable; explicit demo_fallback extracted ${metadata.primaryColor} ${metadata.subtype}.`,
-              structuredOutput: { fallbackFromLiveError: safeErrMsg.slice(0, 240), ...metadata },
-              actualMode: 'demo_fallback',
-            };
-          },
-        });
-      }
+      const visualMeta = await this.runVisualStepWithFallback({
+        investigationId: invId,
+        aiMode,
+        reportId: foundReport.id,
+        inputSummary: `Found report ${foundReport.id} (${foundReport.imageIds.length} image(s))`,
+        loadVisualInput: foundVisualInput,
+        reportContext: {
+          category: foundReport.category,
+          title: foundReport.title,
+          description: foundReport.description,
+          color: foundReport.color,
+          brand: foundReport.brand,
+          distinctiveMarks: foundReport.distinctiveMarks,
+        },
+        isFoundReport: true,
+      });
 
       const updatedFound: FoundReportRecord =
         (await this.repo.updateFoundReport(foundReport.id, {
@@ -512,89 +597,31 @@ export class InvestigationOrchestrator {
         }
       let updatedLost = lostReport;
       if (lostReport.imageIds.length > 0) {
-        let visualMeta;
         const loadLostVisualInput = async () => {
           const imgRec = await this.repo.getItemImageById(lostReport.imageIds[0]);
           const obj = imgRec ? await this.blobStore.getObject(imgRec.storageKey) : null;
-          return { imgRec, obj };
+          return {
+            imageBuffer: obj?.buffer,
+            mimeType: imgRec?.mimeType,
+            imageId: imgRec?.id,
+          };
         };
-        try {
-          visualMeta = await this.executeStep({
-            investigationId: invId,
-            agentName: 'VisualIntelligenceAgent',
-            stepOrder: 1,
-            inputSummary: `Lost report ${lostReport.id} reference photo`,
-            executionMode: aiMode,
-            fn: async () => {
-              const { imgRec, obj } = await loadLostVisualInput();
-              const metadata = await runVisualIntelligenceAgent(
-                {
-                  imageBuffer: obj?.buffer,
-                  mimeType: imgRec?.mimeType,
-                  reportContext: {
-                    category: lostReport.category,
-                    title: lostReport.title,
-                    description: lostReport.publicDescription,
-                    color: lostReport.color,
-                    brand: lostReport.brand,
-                    distinctiveMarks: lostReport.distinctivePublicSummary,
-                  },
-                },
-                this.config,
-              );
-              if (imgRec) {
-                await this.repo.updateItemImage(imgRec.id, { analysisStatus: 'completed' });
-              }
-              return {
-                result: metadata,
-                outputSummary: `Analysed reference photo: ${metadata.primaryColor} ${metadata.subtype} (${metadata.analysisMode}).`,
-                structuredOutput: { ...metadata },
-                actualMode: metadata.analysisMode,
-              };
-            },
-          });
-        } catch (liveErr) {
-          const rawErrMsg = liveErr instanceof Error ? liveErr.message : String(liveErr);
-          const safeErrMsg = this.config.geminiApiKey
-            ? rawErrMsg.split(this.config.geminiApiKey).join('[REDACTED]')
-            : rawErrMsg;
-          await this.repo.updateInvestigation(invId, { aiMode: 'demo_fallback' });
-          visualMeta = await this.executeStep({
-            investigationId: invId,
-            agentName: 'VisualIntelligenceAgent',
-            stepOrder: 2,
-            maxAttempts: 1,
-            inputSummary: `Fallback for ${lostReport.id} after live Gemini failure`,
-            executionMode: 'demo_fallback',
-            fn: async () => {
-              const { imgRec, obj } = await loadLostVisualInput();
-              const metadata = await analyzeWithFallback(
-                {
-                  imageBuffer: obj?.buffer,
-                  mimeType: imgRec?.mimeType,
-                  reportContext: {
-                    category: lostReport.category,
-                    title: lostReport.title,
-                    description: lostReport.publicDescription,
-                    color: lostReport.color,
-                    brand: lostReport.brand,
-                    distinctiveMarks: lostReport.distinctivePublicSummary,
-                  },
-                },
-                `Live Gemini unavailable (${safeErrMsg.slice(0, 180)}): deterministic fallback executed.`,
-              );
-              if (imgRec) {
-                await this.repo.updateItemImage(imgRec.id, { analysisStatus: 'completed' });
-              }
-              return {
-                result: metadata,
-                outputSummary: `Live Gemini unavailable; explicit demo_fallback extracted ${metadata.primaryColor} ${metadata.subtype}.`,
-                structuredOutput: { fallbackFromLiveError: safeErrMsg.slice(0, 240), ...metadata },
-                actualMode: 'demo_fallback',
-              };
-            },
-          });
-        }
+        const visualMeta = await this.runVisualStepWithFallback({
+          investigationId: invId,
+          aiMode,
+          reportId: lostReport.id,
+          inputSummary: `Lost report ${lostReport.id} reference photo`,
+          loadVisualInput: loadLostVisualInput,
+          reportContext: {
+            category: lostReport.category,
+            title: lostReport.title,
+            description: lostReport.publicDescription,
+            color: lostReport.color,
+            brand: lostReport.brand,
+            distinctiveMarks: lostReport.distinctivePublicSummary,
+          },
+          isFoundReport: false,
+        });
         updatedLost =
           (await this.repo.updateLostReport(lostReport.id, {
             visualMetadata: visualMeta,
@@ -784,15 +811,12 @@ export class InvestigationOrchestrator {
       },
     });
 
-    await this.repo.createAuditLog({
-      id: `aud_${crypto.randomUUID().slice(0, 12)}`,
-      actorId: claimant.id,
-      actorRole: claimant.role,
+    await this.recordAudit({
+      actor: claimant,
       action: 'verification_initiated',
       resourceType: 'verification_session',
       resourceId: session.id,
       metadata: { matchId: match.id },
-      createdAt: new Date().toISOString(),
     });
 
     return session;
@@ -999,10 +1023,8 @@ export class InvestigationOrchestrator {
       });
     }
 
-    await this.repo.createAuditLog({
-      id: `aud_${crypto.randomUUID().slice(0, 12)}`,
-      actorId: claimant.id,
-      actorRole: claimant.role,
+    await this.recordAudit({
+      actor: claimant,
       action: 'verification_submitted',
       resourceType: 'verification_session',
       resourceId: updatedSession.id,
@@ -1010,7 +1032,6 @@ export class InvestigationOrchestrator {
         outcome: updatedSession.status,
         attemptCount: updatedSession.attemptCount,
       },
-      createdAt: new Date().toISOString(),
     });
 
     return { session: updatedSession, recovery, plaintextHandoverCode };
@@ -1092,10 +1113,8 @@ export class InvestigationOrchestrator {
       });
     }
 
-    await this.repo.createAuditLog({
-      id: `aud_${crypto.randomUUID().slice(0, 12)}`,
-      actorId: params.moderator.id,
-      actorRole: params.moderator.role,
+    await this.recordAudit({
+      actor: params.moderator,
       action: `moderator_verification_${params.decision}`,
       resourceType: 'verification_session',
       resourceId: session.id,
@@ -1107,6 +1126,9 @@ export class InvestigationOrchestrator {
     return { session: updatedSession!, recovery, plaintextHandoverCode };
   }
 
+  /**
+   * Generates a fresh one-time handover code for an authenticated claimant.
+   */
   async issueClaimantHandoverCode(
     recoveryId: string,
     actor: User,
@@ -1122,15 +1144,12 @@ export class InvestigationOrchestrator {
       recovery,
     );
 
-    await this.repo.createAuditLog({
-      id: `aud_${crypto.randomUUID().slice(0, 12)}`,
-      actorId: actor.id,
-      actorRole: actor.role,
+    await this.recordAudit({
+      actor,
       action: 'recovery_pickup_code_issued',
       resourceType: 'recovery',
       resourceId: updated.id,
       metadata: { issuedTo: 'claimant' },
-      createdAt: new Date().toISOString(),
     });
 
     return { recovery: updated, handoverCode: plaintextHandoverCode };
@@ -1165,6 +1184,9 @@ export class InvestigationOrchestrator {
     });
   }
 
+  /**
+   * Confirms physical item handover using the one-time verification code and completes recovery.
+   */
   async confirmHandover(params: {
     recoveryId: string;
     actor: User;
@@ -1226,10 +1248,8 @@ export class InvestigationOrchestrator {
       });
     }
 
-    await this.repo.createAuditLog({
-      id: `aud_${crypto.randomUUID().slice(0, 12)}`,
-      actorId: params.actor.id,
-      actorRole: params.actor.role,
+    await this.recordAudit({
+      actor: params.actor,
       action: 'recovery_handover_confirmed',
       resourceType: 'recovery',
       resourceId: updated.id,
@@ -1237,7 +1257,6 @@ export class InvestigationOrchestrator {
         actorRole,
         status: updated.status,
       },
-      createdAt: new Date().toISOString(),
     });
 
     return updated;

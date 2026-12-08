@@ -134,6 +134,7 @@ export const ModeratorPage: React.FC = () => {
                 {s.evaluation && <p className="text-xs text-slate-300">{s.evaluation.summary}</p>}
                 <div className="flex flex-wrap gap-2">
                   <input
+                    aria-label={`Moderator review rationale for ${s.id}`}
                     placeholder="Moderator review rationale..."
                     value={notesBySession[s.id] ?? ''}
                     onChange={(e) =>

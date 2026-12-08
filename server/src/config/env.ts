@@ -128,6 +128,10 @@ export function resolvePersistenceProvider(config: AppConfig): PersistenceProvid
   return 'local_json';
 }
 
+/**
+ * Loads and validates runtime configuration from environment variables and optional overrides.
+ * Enforces strict production requirements such as non-placeholder `SESSION_SECRET`.
+ */
 export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const nodeEnv = overrides.nodeEnv ?? process.env.NODE_ENV ?? 'development';
   const rawSecret = (overrides.sessionSecret ?? process.env.SESSION_SECRET ?? '').trim();
@@ -183,6 +187,9 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return config;
 }
 
+/**
+ * Builds the non-secret system telemetry summary returned by health and status endpoints.
+ */
 export function getSystemStatus(
   config: AppConfig,
   activePersistence?: PersistenceProvider,

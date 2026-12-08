@@ -149,7 +149,10 @@ export const ReportFoundPage: React.FC = () => {
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-slate-700 bg-[#060913] p-6 text-center text-xs text-slate-400 hover:border-cyan-500/50 hover:text-slate-200">
+            <label
+              htmlFor="found-photo"
+              className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-slate-700 bg-[#060913] p-6 text-center text-xs text-slate-400 focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-400/50 hover:border-cyan-500/50 hover:text-slate-200"
+            >
               <Upload className="h-6 w-6 text-cyan-400" />
               <span className="font-medium text-slate-200">
                 {photo
@@ -160,6 +163,7 @@ export const ReportFoundPage: React.FC = () => {
               </span>
               <span className="text-[11px] text-slate-500">EXIF metadata is stripped server-side</span>
               <input
+                id="found-photo"
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 className="sr-only"
